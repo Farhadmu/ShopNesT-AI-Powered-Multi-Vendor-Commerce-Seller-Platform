@@ -1,0 +1,480 @@
+// ShopNest — Prisma schema (PostgreSQL)
+// Converted from the original Mongoose models. Nested/variable-shape sub-documents
+// (addresses, variants, specifications, seo, businessInfo, policies, order timeline,
+// ticket messages, ai conversation messages) are kept as Json columns to preserve the
+// original flexible shape instead of exploding every one into its own table.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Auth (better-auth) — table names/fields follow better-auth's Prisma adapter
+// conventions. Run `npx @better-auth/cli generate` against src/lib/auth.js
+// after installing dependencies to verify/refresh this section for the
+// installed better-auth version before your first migration.
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // --- ShopNest-specific fields (registered as better-auth additionalFields) ---
+  phone            String?
+  role             Role       @default(CUSTOMER)
+  status           UserStatus @default(ACTIVE)
+  addresses        Json       @default("[]")
+
+  sessions      Session[]
+  accounts      Account[]
+
+  store            Store?     @relation("StoreOwner")
+  cart             Cart?
+  orders           Order[]
+  reviews          Review[]
+  notifications    Notification[]
+  supportTickets   SupportTicket[]
+  ticketMessages   TicketMessage[]
+  returnRequests   ReturnRequest[]
+  aiConversations  AiConversation[]
+  wishlist         Product[]  @relation("Wishlist")
+  followingStores  Store[]    @relation("StoreFollowers")
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verification")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  CUSTOMER
+  SELLER
+  ADMIN
+  DELIVERY_PARTNER
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum ProductStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  RETURNED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  COD
+  STRIPE
+  LOCAL_GATEWAY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum CouponType {
+  PERCENTAGE
+  FIXED
+}
+
+enum NotificationType {
+  ORDER_CONFIRMED
+  ORDER_SHIPPED
+  ORDER_DELIVERED
+  PRICE_DROP
+  COUPON
+  LOW_STOCK
+  SELLER_APPROVAL
+  NEW_REVIEW
+  FLASH_SALE
+  SELLER_UPDATE
+}
+
+enum TicketCategory {
+  PAYMENT
+  ORDER
+  PRODUCT
+  SELLER
+  REFUND
+  TECHNICAL
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum ReturnType {
+  RETURN
+  REFUND
+  REPLACEMENT
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  PICKUP
+  RECEIVED
+  REFUNDED
+  REJECTED
+}
+
+enum ReviewStatus {
+  VISIBLE
+  HIDDEN
+}
+
+// ---------------------------------------------------------------------------
+// Domain models
+// ---------------------------------------------------------------------------
+
+model Store {
+  id                  String              @id @default(cuid())
+  ownerId             String              @unique
+  owner               User                @relation("StoreOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  name                String
+  slug                String              @unique
+  description         String              @default("")
+  logo                String              @default("")
+  banner              String              @default("")
+  businessInfo        Json                @default("{}")
+  verificationStatus  VerificationStatus  @default(PENDING)
+  policies            Json                @default("{}")
+  rating              Float               @default(0)
+  ratingCount         Int                 @default(0)
+  followerCount       Int                 @default(0)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  products   Product[]
+  coupons    Coupon[]
+  followers  User[]     @relation("StoreFollowers")
+
+  @@map("store")
+}
+
+model Category {
+  id        String     @id @default(cuid())
+  name      String
+  slug      String     @unique
+  image     String     @default("")
+  parentId  String?
+  parent    Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children  Category[] @relation("CategoryTree")
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  products Product[]
+  coupons  Coupon[]
+
+  @@map("category")
+}
+
+model Product {
+  id                String        @id @default(cuid())
+  storeId           String
+  store             Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  title             String
+  slug              String        @unique
+  shortDescription  String        @default("")
+  description       String        @default("")
+  images            String[]      @default([])
+  categoryId        String?
+  category          Category?     @relation(fields: [categoryId], references: [id])
+  brand             String        @default("")
+  price             Float
+  discountPrice     Float?
+  stock             Int           @default(0)
+  variants          Json          @default("[]")   // [{ id, name, sku, price, stock, image }]
+  specifications    Json          @default("[]")   // [{ key, value }]
+  tags              String[]      @default([])
+  seo               Json          @default("{}")   // { title, description, keywords: [] }
+  rating            Float         @default(0)
+  ratingCount       Int           @default(0)
+  salesCount        Int           @default(0)
+  viewCount         Int           @default(0)
+  status            ProductStatus @default(PENDING)
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  cartItems   CartItem[]
+  orderItems  OrderItem[]
+  reviews     Review[]
+  coupons     Coupon[]
+  wishlistedBy User[]    @relation("Wishlist")
+
+  @@map("product")
+}
+
+model Cart {
+  id         String     @id @default(cuid())
+  userId     String     @unique
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  couponCode String?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  items CartItem[]
+
+  @@map("cart")
+}
+
+model CartItem {
+  id         String   @id @default(cuid())
+  cartId     String
+  cart       Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId  String?
+  quantity   Int
+  priceAtAdd Float
+  createdAt  DateTime @default(now())
+
+  @@map("cart_item")
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  orderNumber     String        @unique
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  shippingAddress Json          @default("{}")
+  paymentMethod   PaymentMethod @default(COD)
+  paymentStatus   PaymentStatus @default(PENDING)
+  couponCode      String?
+  subtotal        Float
+  discount        Float         @default(0)
+  deliveryFee     Float         @default(0)
+  total           Float
+  status          OrderStatus   @default(PENDING)
+  timeline        Json          @default("[]")   // [{ status, note, at }]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  items         OrderItem[]
+  reviews       Review[]
+  returnRequests ReturnRequest[]
+  supportTickets SupportTicket[]
+
+  @@map("order")
+}
+
+model OrderItem {
+  id         String      @id @default(cuid())
+  orderId    String
+  order      Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product     @relation(fields: [productId], references: [id])
+  storeId    String
+  title      String
+  image      String      @default("")
+  variantId  String?
+  price      Float
+  quantity   Int
+  itemStatus OrderStatus @default(PENDING)
+
+  returnRequests ReturnRequest[]
+
+  @@map("order_item")
+}
+
+model Review {
+  id               String       @id @default(cuid())
+  productId        String
+  product          Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId          String?
+  order            Order?       @relation(fields: [orderId], references: [id])
+  rating           Int
+  comment          String       @default("")
+  images           String[]     @default([])
+  verifiedPurchase Boolean      @default(false)
+  helpfulCount     Int          @default(0)
+  reported         Boolean      @default(false)
+  status           ReviewStatus @default(VISIBLE)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@map("review")
+}
+
+model Coupon {
+  id             String     @id @default(cuid())
+  code           String     @unique
+  storeId        String?
+  store          Store?     @relation(fields: [storeId], references: [id])
+  type           CouponType
+  value          Float
+  minPurchase    Float      @default(0)
+  maxDiscount    Float?
+  categoryId     String?
+  category       Category?  @relation(fields: [categoryId], references: [id])
+  productId      String?
+  product        Product?   @relation(fields: [productId], references: [id])
+  firstOrderOnly Boolean    @default(false)
+  usageLimit     Int?
+  usedCount      Int        @default(0)
+  startsAt       DateTime   @default(now())
+  expiresAt      DateTime
+  isActive       Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@map("coupon")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  message   String
+  link      String           @default("")
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@map("notification")
+}
+
+model SupportTicket {
+  id            String         @id @default(cuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category      TicketCategory
+  subject       String
+  description   String
+  relatedOrderId String?
+  relatedOrder  Order?         @relation(fields: [relatedOrderId], references: [id])
+  status        TicketStatus   @default(OPEN)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  messages TicketMessage[]
+
+  @@map("support_ticket")
+}
+
+model TicketMessage {
+  id        String        @id @default(cuid())
+  ticketId  String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId  String
+  sender    User          @relation(fields: [senderId], references: [id])
+  message   String
+  createdAt DateTime      @default(now())
+
+  @@map("ticket_message")
+}
+
+model ReturnRequest {
+  id          String       @id @default(cuid())
+  orderId     String
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItemId String
+  orderItem   OrderItem    @relation(fields: [orderItemId], references: [id])
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        ReturnType
+  reason      String
+  images      String[]     @default([])
+  status      ReturnStatus @default(REQUESTED)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@map("return_request")
+}
+
+model AiConversation {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Json     @default("[]")   // [{ role, content, at }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("ai_conversation")
+}
